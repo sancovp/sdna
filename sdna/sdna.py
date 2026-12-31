@@ -21,6 +21,7 @@ from .config import HermesConfig
 from .ariadne import AriadneChain, AriadneResult, AriadneStatus
 from .state import SDNAState, initial_state
 from . import poimandres
+from .approval import for_the_judge, judged
 from .chain_ontology import Link, Chain, EvalChain, LinkStatus, LinkResult
 
 
@@ -151,7 +152,7 @@ class SDNAFlow(Chain):
             ctx = result.context
 
             if result.status != SDNAStatus.SUCCESS:
-                result.resume_path = [i]
+                result.resume_path = [i] + list(getattr(result, "resume_path", None) or [])
                 return result
 
         return SDNAResult(status=SDNAStatus.SUCCESS, context=ctx)
@@ -241,6 +242,7 @@ class SDNAFlowchainResult:
     cycles: int = 0
     error: Optional[str] = None
     ovp_feedback: Optional[str] = None
+    resume_path: Optional[List[int]] = None    # where its flow stopped, read by a Chain that holds this one
 
 
 class SDNAFlowchain(EvalChain):
@@ -296,18 +298,10 @@ class SDNAFlowchain(EvalChain):
         """Run OVP evaluation. Override for custom evaluation logic."""
         return await self.ovp.execute(ctx)
 
-    def _check_approval(self, ctx: Dict[str, Any]) -> tuple:
-        """Extract approval and feedback from context. Returns (approved, feedback)."""
-        approved = ctx.get(self.approval_key)
-        if approved is None:
-            ovp_text = ctx.get("text", "").upper()
-            approved = "APPROVED" in ovp_text or "OVP_APPROVED: TRUE" in ovp_text
-            ctx[self.approval_key] = approved
-        feedback = ctx.get(self.feedback_key)
-        if feedback is None:
-            feedback = ctx.get("text", "")
-            ctx[self.feedback_key] = feedback
-        return bool(approved), feedback
+    def _check_approval(self, ctx: Dict[str, Any], feedback_before: Any = None, text_before: Any = None) -> tuple:
+        """The OVP's word of this round, (approved, feedback): what it wrote under the two keys, else what its text says
+        (`approval.py`)."""
+        return judged(ctx, self.approval_key, self.feedback_key, feedback_before, text_before)
 
     async def execute(self, context: Optional[Dict[str, Any]] = None) -> SDNAFlowchainResult:
         """
@@ -332,9 +326,12 @@ class SDNAFlowchain(EvalChain):
                     context=ctx,
                     cycles=cycle + 1,
                     error=flow_result.error,
+                    resume_path=getattr(flow_result, "resume_path", None),
                 )
 
-            # OVP evaluates
+            # OVP evaluates, with no approval in the context but the one it gives now
+            ctx = for_the_judge(ctx, self.approval_key)
+            feedback_before, text_before = ctx.get(self.feedback_key), ctx.get("text")
             ctx["duo_evaluating"] = True
             ovp_result = await self._evaluate(ctx)
             ctx = ovp_result.context
@@ -349,7 +346,7 @@ class SDNAFlowchain(EvalChain):
                 )
 
             # Check approval
-            approved, feedback = self._check_approval(ctx)
+            approved, feedback = self._check_approval(ctx, feedback_before, text_before)
 
             if approved:
                 return SDNAFlowchainResult(

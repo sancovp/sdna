@@ -28,6 +28,8 @@ import subprocess
 import json
 import os
 import logging
+import re
+import shlex
 from pathlib import Path
 from typing import Optional
 from datetime import datetime
@@ -54,6 +56,15 @@ def get_tmux_session() -> str:
             return name
 
     raise RuntimeError("No tmux session found (tried 'cave', 'claude')")
+
+
+# A timer's own word such as @daily, or its five fields, in the signs the crons there are read in them
+CRON_EXPRESSION = re.compile(r"@[a-z]+|[\w*/,~?#-]+(?:[ \t]+[\w*/,~?#-]+){4}", re.ASCII)
+
+
+def _crontab_word(text: str) -> str:
+    """The text as one word of a crontab's command: quoted for the shell, its `%`, which cron reads as a line's end, escaped."""
+    return shlex.quote(text).replace("%", "\\%")
 
 
 class AgentScheduler:
@@ -182,22 +193,25 @@ class AgentScheduler:
         """
         Generate crontab entries for all enabled schedules.
 
-        Returns the crontab lines to add. User should review and install.
+        Returns the crontab lines to add. User should review and install. Each schedule is one line that runs
+        this very file; one that cannot be a line of its own is an error naming it.
         """
         lines = ["# Agent Cron - Claude prompt scheduler"]
-        script = str(Path(os.environ.get("HEAVEN_DATA_DIR", "/tmp/heaven_data")) / "skills/use-computer/resources/selfbot/infrastructure/agent_cron.py")
+        script = _crontab_word(str(Path(__file__).resolve()))
 
         for name, config in self.schedules.items():
             if not config.get("enabled", True):
                 continue
 
-            cron_expr = config["cron"]
+            cron_expr = config["cron"].strip()
             prompt = config["prompt"]
+            if not CRON_EXPRESSION.fullmatch(cron_expr):
+                raise ValueError(f"Schedule {name!r}: not a cron expression: {cron_expr!r}")
+            if any(end in name + prompt for end in ("\n", "\r", "\0", "\\%")):
+                raise ValueError(f"Schedule {name!r}: its name and its prompt are one line of a crontab, which cannot hold "
+                                 "a line's end, nor a backslash before a `%`")
 
-            # Escape quotes in prompt
-            prompt_escaped = prompt.replace('"', '\\"')
-
-            line = f'{cron_expr} python3 {script} prompt "{prompt_escaped}"'
+            line = f"{cron_expr} python3 {script} prompt {_crontab_word(prompt)}"
             lines.append(f"# {name}")
             lines.append(line)
 

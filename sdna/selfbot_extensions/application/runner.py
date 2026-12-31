@@ -4,8 +4,10 @@ SelfbotRunner - Executes selfbots in virtual screens.
 Application layer: orchestrates domain objects with injected infrastructure.
 """
 
-import subprocess
 import logging
+import os
+import shlex
+import subprocess
 from datetime import datetime
 from typing import Optional
 
@@ -64,13 +66,12 @@ class SelfbotRunner:
             if selfbot.output_file:
                 env_vars.append(f"SELFBOT_OUTPUT={selfbot.output_file}")
 
-            env_prefix = " ".join(env_vars) + " " if env_vars else ""
-            cmd = f"{env_prefix}python3 {selfbot.script_path}"
-
-            # Run with timeout
-            result = screen.run_command(
-                f"timeout {selfbot.timeout_seconds} {cmd}"
-            )
+            # Run with timeout. The screen reads a shell line, so each part is quoted into one word of it;
+            # `--` keeps a script's name from being read as an option of python3
+            result = screen.run_command(shlex.join([
+                "timeout", str(selfbot.timeout_seconds), *env_vars,
+                "python3", "--", os.path.expanduser(selfbot.script_path),
+            ]))
 
             # Capture final screenshot
             try:

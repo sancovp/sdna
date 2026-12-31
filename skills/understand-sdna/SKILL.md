@@ -189,10 +189,10 @@ target = sdnac('generator',
 )
 
 # OVP SDNAC: evaluates with its own LLM call (Observer)
-# Must set ovp_approved=True/False in context
+# Its verdict is a line of its own, read by sdna/approval.py; anything else refuses
 ovp = sdnac('evaluator',
     ariadne('eval_prep', inject_literal('Evaluate the output', 'task')),
-    HermesConfig(name='eval', goal='Set ovp_approved=True if good, False with feedback')
+    HermesConfig(name='eval', goal='Judge the output and say why. End with one line: OVP_APPROVED: TRUE or OVP_APPROVED: FALSE')
 )
 
 # DUOAgent: two SDNACs in loop = SDNA^F

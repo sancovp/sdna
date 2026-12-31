@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sanctuary-dna"
-version = "0.3.8"
+version = "0.3.12"
 description = "Sanctuary DNA - Gnostic agent workflow DSL. Ariadne (threading) + Poimandres (generation) = SDNA spiral"
 readme = "README.md"
 license = {text = "MIT"}
@@ -31,6 +31,8 @@ dependencies = [
     # name is squatted by an unrelated placeholder. This was an UNDECLARED import
     # (found 2026-07-10 when the promptworld image crashed on it).
     "universal-chain-ontology>=0.1.0",
+    # reads every cron expression in sdna.cron and context_engineering; without it cron schedules switch off
+    "croniter>=2.0.7,<7",
 ]
 
 [project.optional-dependencies]

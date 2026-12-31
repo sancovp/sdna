@@ -58,6 +58,11 @@ def get_tmux_session(preferred: Optional[str] = None) -> str:
     raise RuntimeError("No tmux session found (tried 'cave', 'claude', 'gnosys')")
 
 
+def _one_argument(value: str) -> str:
+    """The value as one argument of tmux, which takes a `;` at an argument's end for the start of a next command."""
+    return value[:-1] + "\\;" if value.endswith(";") else value
+
+
 class SelfBot:
     """Agent self-prompting via tmux.
 
@@ -115,12 +120,11 @@ class SelfBot:
         Returns PID of background process.
         """
         target = session or self.session
-        text_escaped = text.replace("'", "'\"'\"'")
-        cmd = f"(sleep {seconds} && tmux send-keys -t {target} '{text_escaped}' Enter) &"
 
+        # The shell is given a fixed line and gets every value as an argument, so it reads none of them as code
         proc = subprocess.Popen(
-            cmd,
-            shell=True,
+            ["/bin/sh", "-c", '(sleep "$1" && tmux send-keys -t "$2" "$3" Enter) &', "sh",
+             str(seconds), _one_argument(target), _one_argument(text)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

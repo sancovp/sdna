@@ -6,12 +6,11 @@ adding goal templating, brain integration, and chain/dovetail support.
 """
 
 from dataclasses import dataclass, field
-from typing import Optional, List, Dict, Any, Union, Callable, TYPE_CHECKING
+from typing import Optional, List, Dict, Any, Union, Callable
 from pathlib import Path
 from pydantic import Field, BaseModel, ConfigDict
 
-if TYPE_CHECKING:
-    from .state import SDNAState
+from .state import SDNAState
 
 # Import SDK types
 try:
@@ -31,7 +30,7 @@ class HeavenAgentArgs(BaseModel):
 
     Defaults target MiniMax via Anthropic-compatible API:
     - provider=ANTHROPIC, use_uni_api=False → ChatAnthropic path
-    - extra_model_kwargs None → heaven_runner sets anthropic_api_url to MiniMax; heaven resolves the key
+    - extra_model_kwargs None → heaven_runner gives a MiniMax model MiniMax's address; heaven resolves the key
     - Model default: MiniMax-M2.5-highspeed
     """
     provider: str = "ANTHROPIC"
@@ -276,7 +275,6 @@ class HermesConfig(BaseModel):
         """
         async def node(state: "SDNAState") -> Dict[str, Any]:
             from . import poimandres
-            from .state import SDNAState
 
             ctx = dict(state.get("context", {}))
             result = await poimandres.execute(self, ctx)

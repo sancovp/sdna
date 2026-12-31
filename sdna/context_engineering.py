@@ -7,6 +7,8 @@ that works across both Claude Agent SDK and tmux/Claude Code.
 
 import os
 import json
+import re
+import shlex
 import subprocess
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -498,7 +500,6 @@ NextTarget = Optional[TransitionAction | str]
 # TMUX MESSAGE PARSING
 # =============================================================================
 
-import re
 import hashlib
 
 # Weave cache: hash(raw_output) -> List[ParsedMessage]
@@ -644,6 +645,15 @@ class TmuxTransport:
         )
         return result.stdout if result.returncode == 0 else ""
     
+    def working_folder(self, session: str) -> Optional[Path]:
+        """The folder the session's pane works in, or None when tmux does not say."""
+        result = subprocess.run(
+            ["tmux", "display-message", "-p", "-t", session, "#{pane_current_path}"],
+            capture_output=True, text=True
+        )
+        folder = result.stdout.rstrip("\n")
+        return Path(folder) if result.returncode == 0 and folder else None
+
     def get_active_session(self) -> Optional[str]:
         """Get currently active tmux session."""
         for name in ["cave", "claude"]:
@@ -917,14 +927,16 @@ class ContextEngineeringLib:
         inject_as: Optional[str] = None
     ) -> bool:
         """
-        RULES method: Write context to .claude/rules/ for auto-injection.
+        RULES method: Write context to the .claude/rules/ of the project the session works in.
 
-        Claude Code automatically injects rules based on file operations.
+        Claude Code automatically injects rules based on file operations. A person's own rules reach every
+        session they have, so nothing is written there, and a name that leads to another folder is refused.
         """
-        rules_dir = Path.home() / ".claude" / "rules"
-        rules_dir.mkdir(parents=True, exist_ok=True)
-
         name = inject_as or f"injected_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        if Path(name).name != name:
+            raise ValueError(f"A rule's name is the name of one file: {name!r}")
+        rules_dir = self._project_rules_dir(session)
+        rules_dir.mkdir(parents=True, exist_ok=True)
         rule_file = rules_dir / f"{name}.md"
 
         # Format as rule with optional path scoping
@@ -958,6 +970,27 @@ class ContextEngineeringLib:
 
         return True
 
+    def _project_rules_dir(self, session: Session) -> Path:
+        """The .claude/rules of the folder the session works in; an error where that is the person's own."""
+        if session.transport == TransportType.TMUX:
+            project = self._tmux.working_folder(session.tmux_session)
+        else:
+            project = Path.cwd()
+        if project is None:
+            raise ValueError(f"The folder session {session.id} works in is not known, so its rules have no place")
+        rules_dir = project / ".claude" / "rules"
+        own = [Path.home() / ".claude", Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")]
+        if rules_dir.resolve() in [(folder / "rules").resolve() for folder in own]:
+            raise ValueError(f"Session {session.id} works in {project}, whose rules are the person's own")
+        return rules_dir
+
+    def _export_line(self, exports: Dict[str, Any]) -> str:
+        """The exports as shell text: each name a variable's, each value one quoted word."""
+        for name in exports:
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(name), re.ASCII):
+                raise ValueError(f"Not the name of an environment variable: {name!r}")
+        return " && ".join(f"export {name}={shlex.quote(str(value))}" for name, value in exports.items())
+
     def _inject_env(self, session: Session, context: Dict[str, Any]) -> bool:
         """
         ENV method: Set environment variables.
@@ -971,6 +1004,7 @@ class ContextEngineeringLib:
                 os.environ[key] = str(value)
         else:
             # For tmux, store export commands for next send
+            self._export_line(context)
             state = self.get_session_state(session)
             env_exports = state.get("pending_env_exports", {})
             env_exports.update(context)
@@ -1216,8 +1250,7 @@ class ContextEngineeringLib:
             # Handle pending env exports for tmux
             env_exports = self.get_pending_env_exports(session)
             if env_exports:
-                export_cmd = " && ".join(f"export {k}={v}" for k, v in env_exports.items())
-                final_prompt = f"{export_cmd} && {final_prompt}"
+                final_prompt = f"{self._export_line(env_exports)} && {final_prompt}"
 
             self._tmux.send_keys(session.tmux_session, final_prompt)
             return {"sent": True, "transport": "tmux", "prompt_length": len(final_prompt)}

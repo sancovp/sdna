@@ -18,7 +18,7 @@ Usage:
     # result.status == SUCCESS
 """
 
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -52,6 +52,7 @@ class OrchestratedDUOChainResult:
     error: Optional[str] = None
     ovp_feedback: Optional[str] = None
     deliverable: Optional[str] = None
+    resume_path: Optional[List[int]] = None    # none of its own, as `DUOChainResult`'s
 
 
 # =============================================================================

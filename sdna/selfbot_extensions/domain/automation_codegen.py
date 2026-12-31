@@ -4,7 +4,9 @@ Automation Code Generator - Generates Python classes from JSON schemas.
 The quine that writes code for future you.
 """
 
+import ast
 import json
+import keyword
 import os
 import re
 from pathlib import Path
@@ -15,10 +17,10 @@ from jinja2 import Template
 DEFAULT_OUTPUT_DIR = Path(os.environ.get("HEAVEN_DATA_DIR", "/tmp/heaven_data")) / "cave" / "automations"
 
 CLASS_TEMPLATE = Template('''"""
-{{ description or name }} - Auto-generated automation class.
+{{ description_doc or name }} - Auto-generated automation class.
 
 Generated: {{ generated_at }}
-Source: {{ source_json }}
+Source: {{ source_doc }}
 
 You can subclass this to customize behavior:
 
@@ -47,30 +49,30 @@ except ImportError:
 @dataclass
 class {{ class_name }}Context:
     """Context passed to {{ class_name }} execution."""
-    {% for var, value in template_vars.items() %}
-    {{ var }}: str = "{{ value }}"
+    {% for var, value in template_var_reprs.items() %}
+    {{ var }}: str = {{ value }}
     {% endfor %}
-    {% if not template_vars %}
+    {% if not template_var_reprs %}
     pass  # Add your context fields here
     {% endif %}
 
 
 class {{ class_name }}(Automation):
     """
-    {{ description or name }}
+    {{ description_doc or name }}
 
-    Schedule: {{ schedule or 'manual' }}
-    Session: {{ session_mode }} {% if session_id %}({{ session_id }}){% endif %}
+    Schedule: {{ schedule_doc or 'manual' }}
+    Session: {{ session_mode_doc }} {% if session_id_doc %}({{ session_id_doc }}){% endif %}
     """
 
     NAME = "{{ name }}"
     SCHEDULE = {{ schedule_repr }}
-    SESSION_MODE = "{{ session_mode }}"
-    PRIORITY = {{ priority }}
-    TAGS = {{ tags }}
+    SESSION_MODE = {{ session_mode_repr }}
+    PRIORITY = {{ priority_repr }}
+    TAGS = {{ tags_repr }}
 
     # Source JSON for reference
-    SOURCE_JSON = Path("{{ source_json }}")
+    SOURCE_JSON = Path({{ source_repr }})
 
     def __init__(self, session_id: Optional[str] = {{ session_id_repr }}):
         """
@@ -81,18 +83,18 @@ class {{ class_name }}(Automation):
         """
         schema = AutomationSchema(
             name="{{ name }}",
-            description="{{ description }}",
+            description={{ description_repr }},
             schedule={{ schedule_repr }},
             prompt_template={{ prompt_template_repr }},
-            {% if code_pointer %}
-            code_pointer="{{ code_pointer }}",
-            code_args={{ code_args }},
+            {% if code_pointer_repr %}
+            code_pointer={{ code_pointer_repr }},
+            code_args={{ code_args_repr }},
             {% endif %}
-            template_vars={{ template_vars }},
-            session_mode="{{ session_mode }}",
+            template_vars={{ template_vars_repr }},
+            session_mode={{ session_mode_repr }},
             session_id={{ session_id_repr }},
-            priority={{ priority }},
-            tags={{ tags }},
+            priority={{ priority_repr }},
+            tags={{ tags_repr }},
         )
         super().__init__(schema=schema, session_id=session_id)
 
@@ -152,15 +154,27 @@ def to_class_name(name: str) -> str:
 
 
 def repr_str(value) -> str:
-    """Return repr of value, handling None and strings."""
-    if value is None:
-        return "None"
-    elif isinstance(value, str):
-        # Use triple quotes for multiline
-        if '\n' in value:
-            return f'"""{value}"""'
-        return repr(value)
+    """The value written as Python code: several lines of text in triple quotes, where that reads back the same."""
+    if isinstance(value, str) and '\n' in value:
+        block = f'"""{value}"""'
+        try:
+            if ast.literal_eval(block) == value:
+                return block
+        except (SyntaxError, ValueError):
+            pass
     return repr(value)
+
+
+def doc_str(value) -> str:
+    """The value as text inside a docstring, which it cannot end."""
+    return "" if value is None else str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+
+def check_name(name, of: str) -> str:
+    """The name, when Python can use it as one; it becomes a name in the generated module."""
+    if not isinstance(name, str) or not name.isidentifier() or keyword.iskeyword(name):
+        raise ValueError(f"{of} is not a name Python can use: {name!r}")
+    return name
 
 
 def generate_class(
@@ -182,26 +196,30 @@ def generate_class(
     # Load schema
     data = json.loads(schema_path.read_text())
     name = data['name']
-    class_name = to_class_name(name)
+    class_name = check_name(to_class_name(str(name)), f"The class of the automation {name!r}")
+    template_vars = data.get('template_vars', {})
 
-    # Prepare template context
+    # Prepare template context: a schema's text enters the module as a value (_repr) or inside a docstring (_doc)
     context = {
         'name': name,
         'class_name': class_name,
-        'description': data.get('description', ''),
-        'schedule': data.get('schedule'),
+        'description_doc': doc_str(data.get('description')),
+        'description_repr': repr_str(data.get('description', '')),
+        'schedule_doc': doc_str(data.get('schedule')),
         'schedule_repr': repr_str(data.get('schedule')),
-        'prompt_template': data.get('prompt_template', ''),
         'prompt_template_repr': repr_str(data.get('prompt_template', '')),
-        'code_pointer': data.get('code_pointer'),
-        'code_args': data.get('code_args', {}),
-        'template_vars': data.get('template_vars', {}),
-        'session_mode': data.get('session_mode', 'main'),
-        'session_id': data.get('session_id'),
+        'code_pointer_repr': repr_str(data['code_pointer']) if data.get('code_pointer') else '',
+        'code_args_repr': repr_str(data.get('code_args', {})),
+        'template_vars_repr': repr_str(template_vars),
+        'template_var_reprs': {check_name(var, "A template variable"): repr_str(str(value)) for var, value in template_vars.items()},
+        'session_mode_doc': doc_str(data.get('session_mode', 'main')),
+        'session_mode_repr': repr_str(data.get('session_mode', 'main')),
+        'session_id_doc': doc_str(data.get('session_id')),
         'session_id_repr': repr_str(data.get('session_id')),
-        'priority': data.get('priority', 5),
-        'tags': data.get('tags', []),
-        'source_json': str(schema_path.absolute()),
+        'priority_repr': repr_str(data.get('priority', 5)),
+        'tags_repr': repr_str(data.get('tags', [])),
+        'source_doc': doc_str(schema_path.absolute()),
+        'source_repr': repr_str(str(schema_path.absolute())),
         'generated_at': datetime.now().isoformat(),
         'module_path': f"cave.automations.{name}",
     }

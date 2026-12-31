@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from .sdna import SDNAC, SDNAStatus
+from .approval import for_the_judge, judged
 from .tags import extract_tags, match_tags, has_tag, tag_equals, ANY
 from .duo_chain import (
     DUOChain, DUOChainResult, DUOChainStatus,
@@ -125,16 +126,19 @@ class DuoAgentV2(DUOChain):
                 ctx["attempt_feedback"] = tags.get("gate-feedback") or "Gate rejected, try again"
                 continue  # Loop back to Ariadne
 
-            # Step 4: OVP approves (OVP-type)
+            # Step 4: OVP approves (OVP-type): only what it gives now counts, never the gate's text or an approval in hand
+            ctx = for_the_judge(ctx, self.approval_key)
+            feedback_before, text_before = ctx.get(self.feedback_key), ctx.get("text")
             result = await self._ovp_sdnac.execute(ctx)
             if result.status == SDNAStatus.ERROR:
                 return DUOv2Result(status=DUOv2Status.ERROR, error=result.error, iterations=iteration + 1)
+            if result.status == SDNAStatus.BLOCKED:
+                return DUOv2Result(status=DUOv2Status.BLOCKED, context=ctx, iterations=iteration + 1)
 
-            output = result.context.get("text", "")
             ctx.update(result.context)
-            tags = extract_tags(output, ["ovp-approved", "ovp-feedback"])
+            approved, feedback = judged(ctx, self.approval_key, self.feedback_key, feedback_before, text_before)
 
-            if tag_equals(tags, "ovp-approved", "true"):
+            if approved:
                 return DUOv2Result(
                     status=DUOv2Status.SUCCESS,
                     context=ctx,
@@ -142,7 +146,8 @@ class DuoAgentV2(DUOChain):
                     final_deliverable=ctx.get("deliverable"),
                 )
 
-            ctx["attempt_feedback"] = tags.get("ovp-feedback") or "OVP rejected, try again"
+            tags = extract_tags(str(feedback or ""), ["ovp-feedback"])
+            ctx["attempt_feedback"] = tags.get("ovp-feedback") or feedback or "OVP rejected, try again"
 
         return DUOv2Result(
             status=DUOv2Status.MAX_ITERATIONS,

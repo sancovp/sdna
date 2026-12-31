@@ -68,8 +68,8 @@ def _build_heaven_agent_config(config: HermesConfig) -> "HeavenAgentConfig":
     Pulls shared fields from SDNA HermesConfig (name, system_prompt, model, mcp_servers).
     Pulls Heaven-specific fields from heaven_inputs.agent (provider, temperature, etc.).
 
-    When extra_model_kwargs is None, sets MiniMax defaults:
-    - anthropic_api_url pointing to MiniMax
+    When extra_model_kwargs is None, a MiniMax model gets MiniMax's address, the default model among them. Any other
+    model gets no address here and goes to its own maker's, since a key belongs at its own maker's address alone.
     Heaven handles all key resolution internally.
     """
     agent_args = config.heaven_inputs.agent if config.heaven_inputs else HeavenAgentArgs()
@@ -80,13 +80,13 @@ def _build_heaven_agent_config(config: HermesConfig) -> "HeavenAgentConfig":
     # Default model to MiniMax-M2.5 when not specified
     model = config.model or MINIMAX_DEFAULT_MODEL
 
-    # Default extra_model_kwargs to MiniMax URL when not explicitly set
+    # A MiniMax model's address is MiniMax's when none is explicitly set. A model named among the extra fields
+    # stands over config.model below, so the address is that model's
     # Heaven resolves API keys internally — do NOT set keys here
     extra_model_kwargs = agent_args.extra_model_kwargs
     if extra_model_kwargs is None:
-        extra_model_kwargs = {
-            "anthropic_api_url": MINIMAX_BASE_URL,
-        }
+        asked = {"model": model, **agent_args.extra_agent_kwargs}["model"] or ""
+        extra_model_kwargs = {"anthropic_api_url": MINIMAX_BASE_URL} if asked.lower().startswith("minimax") else {}
 
     # Pass MCP servers directly to Heaven (same pattern as Conductor)
     # Translate format and pass the dict — Heaven's resolve_mcps() handles the rest

@@ -38,6 +38,7 @@ from enum import Enum
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.graph import CompiledGraph
 
+from .approval import for_the_judge, judged
 from .sdna import SDNAC, SDNAResult, SDNAStatus
 from .state import SDNAState
 
@@ -144,7 +145,8 @@ class DUOAgent:
                 )
 
             # Run OVP SDNAC (Observer evaluates with its own LLM call)
-            ovp_result = await self.ovp.execute(ctx)
+            feedback_before, text_before = ctx.get(self.feedback_key), ctx.get("text")
+            ovp_result = await self.ovp.execute(for_the_judge(ctx, self.approval_key))
             ctx = ovp_result.context
 
             # Check for non-success from OVP
@@ -162,18 +164,8 @@ class DUOAgent:
                     iterations=iteration + 1,
                 )
 
-            # Check if OVP approved
-            # If approval_key not explicitly set (e.g. Heaven backend only returns text),
-            # parse OVP text output for approval keywords
-            approved = ctx.get(self.approval_key)
-            if approved is None:
-                ovp_text = ctx.get("text", "").upper()
-                approved = "APPROVED" in ovp_text or "OVP_APPROVED: TRUE" in ovp_text
-                ctx[self.approval_key] = approved
-            feedback = ctx.get(self.feedback_key)
-            if feedback is None:
-                feedback = ctx.get("text", "")
-                ctx[self.feedback_key] = feedback
+            # What the OVP wrote under the two keys, else (a runtime that gives back text alone) what its text says
+            approved, feedback = judged(ctx, self.approval_key, self.feedback_key, feedback_before, text_before)
 
             if approved:
                 return DUOResult(
@@ -198,7 +190,9 @@ class DUOAgent:
         Build LangGraph with iteration loop.
 
         Graph structure:
-            START → target → check_target → ovp → check_ovp → (loop back or END)
+            START → init → target → check_target → asked → ovp → verdict → check_ovp → (loop back or END)
+
+        At END the context holds the verdict under the approval key: True, or False where the iterations ran out.
         """
         graph = StateGraph(SDNAState)
 
@@ -223,11 +217,32 @@ class DUOAgent:
                 return "continue"
             return "stop"  # blocked, error, awaiting_input
 
+        # What stood in the context when the OVP was asked: no word but this iteration's OVP's counts
+        async def ask(state: SDNAState) -> Dict[str, Any]:
+            ctx = dict(state.get("context", {}))
+            ctx[self.approval_key] = None
+            ctx["target_output"], ctx["feedback_before"] = ctx.get("text", ""), ctx.get(self.feedback_key)
+            return {"context": ctx}
+
+        graph.add_node("asked", ask)
+
+        # The OVP's word, kept in the context
+        async def keep_verdict(state: SDNAState) -> Dict[str, Any]:
+            ctx = dict(state.get("context", {}))
+            judged(ctx, self.approval_key, self.feedback_key, ctx.pop("feedback_before", None), ctx.get("target_output"))
+            if state.get("status", "success") != "success":
+                ctx[self.approval_key] = False
+            return {"context": ctx}
+
+        graph.add_node("verdict", keep_verdict)
+
         # Check OVP result - approved or retry?
         def check_ovp(state: SDNAState) -> str:
             ctx = state.get("context", {})
-            approved = ctx.get(self.approval_key, False)
+            approved = ctx.get(self.approval_key)
             iteration = state.get("iteration", 1)
+            if state.get("status", "success") != "success":
+                return "stop"      # an OVP that was blocked or failed gave no word: the graph ends at its status
 
             if approved:
                 return "done"
@@ -242,12 +257,14 @@ class DUOAgent:
         graph.add_conditional_edges(
             "target",
             check_target,
-            {"continue": "ovp", "stop": END}
+            {"continue": "asked", "stop": END}
         )
+        graph.add_edge("asked", "ovp")
+        graph.add_edge("ovp", "verdict")
         graph.add_conditional_edges(
-            "ovp",
+            "verdict",
             check_ovp,
-            {"done": END, "max_iterations": END, "retry": "init"}
+            {"done": END, "max_iterations": END, "stop": END, "retry": "init"}
         )
 
         return graph.compile()

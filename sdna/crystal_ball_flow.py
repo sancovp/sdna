@@ -92,6 +92,9 @@ def _flow_config(
 
     Defaults to no MCP dependencies (mcp_servers={}).
     If additional_mcp_servers is provided explicitly, include only those.
+
+    Each unit reads what its preparation injected and writes an answer, so it is given no built-in tool, and
+    may use without asking only the tools of the servers its caller named.
     """
     mcp_servers = dict(additional_mcp_servers or {})
     return HermesConfig(
@@ -100,7 +103,9 @@ def _flow_config(
         system_prompt=HEAVEN_SYSTEM_PROMPT,
         model=model,
         max_turns=max_turns,
-        permission_mode="bypassPermissions",
+        tools=[],
+        allowed_tools=[f"mcp__{server}" for server in mcp_servers],
+        permission_mode="default",
         backend=backend,
         heaven_inputs=heaven_inputs,
         mcp_servers=mcp_servers,

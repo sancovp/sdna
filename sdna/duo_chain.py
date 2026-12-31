@@ -14,10 +14,11 @@ DUO archetype positions:
 - OVP (Observer View-Point): Evaluation constraints
 """
 
-from typing import Dict, Any, Optional, Protocol, runtime_checkable
+from typing import Dict, Any, List, Optional, Protocol, runtime_checkable
 from dataclasses import dataclass, field
 from enum import Enum
 
+from .approval import for_the_judge, judged
 from .sdna import (
     SDNAFlowchain, SDNAFlowchainResult, SDNAFlowchainStatus,
     SDNAResult, SDNAStatus, SDNAFlow, SDNAC,
@@ -75,6 +76,7 @@ class DUOChainResult:
     outer_cycles: int = 0
     error: Optional[str] = None
     ovp_feedback: Optional[str] = None
+    resume_path: Optional[List[int]] = None    # none of its own: a round of A and P is no sequence of Links
 
 
 # =============================================================================
@@ -225,25 +227,16 @@ class SDNACOVPPosition:
         self.feedback_key = feedback_key
 
     async def execute(self, context: Dict[str, Any]) -> PositionResult:
-        result = await self.sdnac.execute(context)
+        result = await self.sdnac.execute(for_the_judge(context, self.approval_key))
         ctx = result.context
-
-        approved = ctx.get(self.approval_key)
-        if approved is None:
-            ovp_text = ctx.get("text", "").upper()
-            approved = "APPROVED" in ovp_text or "OVP_APPROVED: TRUE" in ovp_text
-            ctx[self.approval_key] = approved
-
-        feedback = ctx.get(self.feedback_key)
-        if feedback is None:
-            feedback = ctx.get("text", "")
-            ctx[self.feedback_key] = feedback
+        approved, feedback = judged(ctx, self.approval_key, self.feedback_key, context.get(self.feedback_key),
+                                    context.get("text"))
 
         return PositionResult(
             status=_sdna_to_pos(result.status),
             context=ctx,
             error=result.error,
-            approved=bool(approved),
+            approved=approved,
             feedback=feedback,
         )
 
