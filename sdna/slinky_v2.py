@@ -10,6 +10,11 @@ from pathlib import Path
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple
 
+try:
+    from .private_files import write_private
+except ImportError:  # run as a file
+    from private_files import write_private
+
 
 def parse_timestamp(ts_str: str) -> str:
     """Extract YYYY_MM_DD_HH from ISO timestamp."""
@@ -248,8 +253,7 @@ def slinky_compress(
     if output_path is None:
         output_path = str(session.with_suffix('.slinky.jsonl'))
     
-    with open(output_path, 'w') as f:
-        f.writelines(output_lines)
+    write_private(Path(output_path).resolve(), "".join(output_lines))
     
     # Calculate stats
     original_chars = sum(len(line) for line in lines)

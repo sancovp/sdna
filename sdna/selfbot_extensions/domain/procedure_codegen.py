@@ -25,6 +25,7 @@ from typing import List, Optional
 
 from jinja2 import Template
 
+from .as_code import check_name, comment, doc_str, value_repr
 from .procedure import Procedure, ProcedureStatus, ArgType
 
 # Where generated SDK packages live
@@ -110,7 +111,7 @@ from .{{ action }} import PROCEDURE
 # Arguments the replay runs with. Prefer values that are idempotent or that
 # target a dedicated test fixture on the site.
 REPLAY_ARGS: Dict[str, Any] = {
-{% for a in args %}    "{{ a.name }}": {{ a.replay_placeholder }},  # {{ a.description or a.python_type }}
+{% for a in args %}    "{{ a.name }}": {{ a.replay_placeholder }},  # {{ a.comment }}
 {% endfor %}}
 
 
@@ -163,15 +164,13 @@ CODE_POINTERS = {
 
 def _default_repr(value, arg_type: ArgType) -> str:
     """Literal for an optional argument's default."""
-    if value is None:
-        return "None"
-    return repr(value)
+    return value_repr(value)
 
 
 def _replay_placeholder(arg) -> str:
     """A visibly-fake default so an unfilled replay test fails loudly."""
     if arg.default is not None:
-        return repr(arg.default)
+        return value_repr(arg.default)
     return {
         ArgType.STR: '"REPLACE_ME"',
         ArgType.PATH: '"/tmp/REPLACE_ME"',
@@ -182,13 +181,14 @@ def _replay_placeholder(arg) -> str:
 
 
 def _arg_context(procedure: Procedure) -> List[dict]:
-    """Flatten ArgSpecs into what the templates need."""
+    """Flatten ArgSpecs into what the templates need: each text as a docstring's or a comment's, each default as a value."""
     return [
         {
-            "name": a.name,
+            "name": check_name(a.name, "An argument"),
             "python_type": a.python_type,
             "required": a.required,
-            "description": a.description,
+            "description": doc_str(a.description),
+            "comment": comment(a.description or a.python_type),
             "default_repr": _default_repr(a.default, a.type),
             "replay_placeholder": _replay_placeholder(a),
         }
@@ -222,34 +222,36 @@ def generate_function(
             f"{procedure.qualified_name} is not compilable: " + "; ".join(problems)
         )
 
-    site_dir = Path(sdk_dir) / procedure.site
-    site_dir.mkdir(parents=True, exist_ok=True)
-
+    site = check_name(procedure.site, "A site")
+    action = check_name(procedure.action, "An action")
     args = _arg_context(procedure)
     context = {
-        "site": procedure.site,
-        "action": procedure.action,
-        "description": procedure.description,
+        "site": site,
+        "action": action,
+        "description": doc_str(procedure.description),
         "args": args,
         "returns": procedure.returns,
-        "returns_doc": ", ".join(
-            f"{k} ({v})" if v else k for k, v in procedure.returns.items()
-        ),
+        "returns_doc": doc_str(", ".join(
+            f"{k} ({v})" if v else str(k) for k, v in procedure.returns.items()
+        )),
         "spec_json": json.dumps(procedure.to_dict(), indent=4),
         "code_pointer": procedure.code_pointer,
-        "procedure_id": procedure.id,
-        "version": procedure.version,
-        "promoted_by": procedure.promoted_by or "(unpromoted)",
+        "procedure_id": doc_str(procedure.id),
+        "version": doc_str(procedure.version),
+        "promoted_by": doc_str(procedure.promoted_by or "(unpromoted)"),
         "promoted_at": (
             procedure.promoted_at.isoformat() if procedure.promoted_at else ""
         ),
         "generated_at": datetime.now().isoformat(),
     }
 
-    function_path = site_dir / f"{procedure.action}.py"
+    site_dir = Path(sdk_dir) / site
+    site_dir.mkdir(parents=True, exist_ok=True)
+
+    function_path = site_dir / f"{action}.py"
     function_path.write_text(FUNCTION_TEMPLATE.render(**context))
 
-    test_path = site_dir / f"test_{procedure.action}_replay.py"
+    test_path = site_dir / f"test_{action}_replay.py"
     test_path.write_text(REPLAY_TEST_TEMPLATE.render(**context))
 
     return function_path, test_path
@@ -267,7 +269,7 @@ def generate_site(
     Only golden procedures are included. Others are skipped with a note rather
     than raising, so one unpromoted procedure cannot block a whole site's SDK.
     """
-    site_dir = Path(sdk_dir) / site
+    site_dir = Path(sdk_dir) / check_name(site, "A site")
     site_dir.mkdir(parents=True, exist_ok=True)
 
     generated: List[Path] = []

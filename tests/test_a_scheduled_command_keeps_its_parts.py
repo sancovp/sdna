@@ -5,8 +5,11 @@ the arguments are what is looked at. No crontab is read or written.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
+import time
+from pathlib import Path
 
 import pytest
 
@@ -125,3 +128,28 @@ def test_every_form_a_crontab_knows_is_taken(tmp_path, cron):
     scheduler = agent_cron.AgentScheduler(str(tmp_path / "kept"))
     scheduler.schedule("daily", "a prompt", cron)
     assert scheduler.install_cron().splitlines()[2].startswith(cron.strip() + " python3 ")
+
+
+@pytest.mark.parametrize("prompt", ["a plain prompt", 'say "hello" to $HOME, `softly`; it\'s one'])
+def test_a_timers_delayed_prompt_arrives_whole_from_a_folder_of_any_name(tmp_path, prompt):
+    package = Path(agent_cron.__file__).resolve().parents[2]
+    there = tmp_path / "a $HOME folder" / "sdna"
+    shutil.copytree(package, there, ignore=shutil.ignore_patterns("__pycache__"))
+    kept = tmp_path / "kept.json"
+    _stand_in(tmp_path / "bin", "python3", kept)
+    code = ("import sys; from sdna.selfbot_extensions.infrastructure.agent_cron import AgentScheduler; "
+            "AgentScheduler(sys.argv[1]).prompt_in(sys.argv[2], 0)")
+    subprocess.run([sys.executable, "-c", code, str(tmp_path / "schedules"), prompt], cwd=there.parent, check=True, timeout=60,
+                   env={**os.environ, "PYTHONPATH": os.pathsep.join([str(there.parent), os.environ.get("PYTHONPATH", "")]),
+                        "PATH": os.pathsep.join([str(tmp_path / "bin"), os.environ["PATH"]])})
+    until = time.time() + 10
+    while time.time() < until and not (kept.exists() and kept.read_text()):
+        time.sleep(0.05)
+    file = there / "selfbot_extensions" / "infrastructure" / "agent_cron.py"
+    assert json.loads(kept.read_text()) == [os.path.realpath(file), "prompt", prompt]
+
+
+def test_the_timers_file_runs_by_itself_as_a_crontabs_line_runs_it(tmp_path):
+    done = subprocess.run([sys.executable, agent_cron.__file__, "install"], capture_output=True, text=True, timeout=60,
+                          env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)}, cwd=tmp_path)
+    assert done.stdout.startswith("# Agent Cron"), done.stderr

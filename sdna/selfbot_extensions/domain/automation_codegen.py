@@ -4,14 +4,14 @@ Automation Code Generator - Generates Python classes from JSON schemas.
 The quine that writes code for future you.
 """
 
-import ast
 import json
-import keyword
 import os
 import re
 from pathlib import Path
 from datetime import datetime
 from jinja2 import Template
+
+from .as_code import check_name, doc_str, repr_str
 
 # Where generated automation classes live
 DEFAULT_OUTPUT_DIR = Path(os.environ.get("HEAVEN_DATA_DIR", "/tmp/heaven_data")) / "cave" / "automations"
@@ -151,30 +151,6 @@ if __name__ == "__main__":
 def to_class_name(name: str) -> str:
     """Convert snake_case to PascalCase."""
     return ''.join(word.capitalize() for word in name.split('_'))
-
-
-def repr_str(value) -> str:
-    """The value written as Python code: several lines of text in triple quotes, where that reads back the same."""
-    if isinstance(value, str) and '\n' in value:
-        block = f'"""{value}"""'
-        try:
-            if ast.literal_eval(block) == value:
-                return block
-        except (SyntaxError, ValueError):
-            pass
-    return repr(value)
-
-
-def doc_str(value) -> str:
-    """The value as text inside a docstring, which it cannot end."""
-    return "" if value is None else str(value).replace("\\", "\\\\").replace('"', '\\"')
-
-
-def check_name(name, of: str) -> str:
-    """The name, when Python can use it as one; it becomes a name in the generated module."""
-    if not isinstance(name, str) or not name.isidentifier() or keyword.iskeyword(name):
-        raise ValueError(f"{of} is not a name Python can use: {name!r}")
-    return name
 
 
 def generate_class(

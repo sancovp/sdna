@@ -93,13 +93,41 @@ def test_an_exported_value_arrives_as_written(place, value):
     assert shell.stdout == value
 
 
-def test_a_plain_value_is_sent_as_it_always_was(place):
-    place.lib.inject(place.session(), {"MODE": "fast", "COUNT": 3}, InjectMethod.ENV)
-    place.lib.send(place.session(), "go")
-    assert place.sent()[0] == "export MODE=fast && export COUNT=3 && go"
+def test_no_value_is_typed_into_the_session_and_its_file_is_the_persons_alone_and_goes(place):
+    place.lib.inject(place.session(), {"MODE": "a made-up key", "COUNT": 3}, InjectMethod.ENV)
+    place.lib.send(place.session(), 'printf "%s %s" "$MODE" "$COUNT"')
+    line = place.sent()[0]
+    assert "made-up" not in line
+    [kept] = (place.lib.STATE_DIR / "env").iterdir()
+    assert kept.stat().st_mode & 0o077 == 0
+    shell = subprocess.run(["/bin/sh", "-c", line], env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+    assert (shell.stdout, kept.exists()) == ("a made-up key 3", False)
 
 
 def test_a_name_that_is_no_variables_is_refused(place):
     assert place.lib.inject(place.session(), {"TWO WORDS": "x"}, InjectMethod.ENV) is False
     place.lib.send(place.session(), "go")
     assert place.sent()[0] == "go"
+
+
+def test_a_rule_the_project_has_already_stays_and_the_injection_is_refused(place):
+    own = place.project / ".claude" / "rules" / "style.md"
+    own.parent.mkdir(parents=True)
+    own.write_text("the project's own rule")
+    assert place.lib.inject(place.session(), {"tone": "short"}, InjectMethod.RULES, "style") is False
+    assert own.read_text() == "the project's own rule"
+
+
+def test_what_was_injected_is_written_anew_until_somebody_changes_it(place):
+    rule = place.project / ".claude" / "rules" / "tone.md"
+    for tone in ("short", "long"):
+        assert place.lib.inject(place.session(), {"tone": tone}, InjectMethod.RULES, "tone") is True
+        assert tone in rule.read_text()
+    rule.write_text("changed by its person")
+    assert place.lib.inject(place.session(), {"tone": "short"}, InjectMethod.RULES, "tone") is False
+    assert rule.read_text() == "changed by its person"
+
+
+def test_an_injected_file_stays_in_the_librarys_folder(place):
+    assert place.lib.inject(place.session(), {"a": "b"}, InjectMethod.FILE, "../elsewhere") is False
+    assert not (place.lib.STATE_DIR / "elsewhere.md").exists()

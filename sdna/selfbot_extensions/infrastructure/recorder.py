@@ -28,6 +28,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 
+from ...private_files import private_dir, write_private
 from ..domain.procedure import (
     Procedure, Step, StepKind, ArgSpec, Condition, Provenance, PageDriver,
 )
@@ -258,11 +259,10 @@ class TraceRecorder:
         re-explored, and starting from the last trace is cheaper than starting
         from nothing.
         """
-        trace_dir = Path(trace_dir)
-        trace_dir.mkdir(parents=True, exist_ok=True)
+        trace_dir = private_dir(trace_dir)
         stamp = self.started_at.strftime("%Y%m%d_%H%M%S")
         path = trace_dir / f"{self.site}.{self.action}.{stamp}.json"
-        path.write_text(json.dumps({
+        write_private(path, json.dumps({
             "site": self.site,
             "action": self.action,
             "explored_by": self.explored_by,

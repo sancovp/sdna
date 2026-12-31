@@ -30,9 +30,16 @@ import os
 import logging
 import re
 import shlex
+import sys
 from pathlib import Path
 from typing import Optional
 from datetime import datetime
+
+try:
+    from ...private_files import private_dir, write_private
+except ImportError:  # run as a file, as a crontab's line does
+    sys.path.append(str(Path(__file__).resolve().parents[2]))
+    from private_files import private_dir, write_private
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +78,7 @@ class AgentScheduler:
     """Schedule prompts to Claude via tmux."""
 
     def __init__(self, storage_dir: str = "/tmp/agent_cron"):
-        self.storage_dir = Path(storage_dir)
-        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        self.storage_dir = private_dir(storage_dir)
         self.schedules_file = self.storage_dir / "schedules.json"
         self._load_schedules()
 
@@ -83,7 +89,7 @@ class AgentScheduler:
             self.schedules = {}
 
     def _save_schedules(self):
-        self.schedules_file.write_text(json.dumps(self.schedules, indent=2))
+        write_private(self.schedules_file, json.dumps(self.schedules, indent=2))
 
     def prompt(self, text: str, wait: bool = False) -> bool:
         """
@@ -134,14 +140,10 @@ class AgentScheduler:
         Returns:
             PID of the background process
         """
-        script_path = Path(__file__).resolve()
-        # Escape for shell
-        text_escaped = text.replace("'", "'\"'\"'")
-        cmd = f"(sleep {seconds} && python3 {script_path} prompt '{text_escaped}') &"
-
+        # The shell is given a fixed line and gets every value as an argument, so it reads none of them as code
         result = subprocess.Popen(
-            cmd,
-            shell=True,
+            ["/bin/sh", "-c", '(sleep "$1" && python3 "$2" prompt "$3") &', "sh",
+             str(seconds), str(Path(__file__).resolve()), text],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL
         )

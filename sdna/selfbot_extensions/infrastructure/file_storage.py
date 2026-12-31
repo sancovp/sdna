@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Optional, List
 from datetime import datetime
 
+from ...private_files import private_dir, write_private
 from ..domain.models import (
     Selfbot, Schedule, Execution, ExecutionStatus,
     SelfbotRepository, ExecutionRepository
@@ -22,8 +23,7 @@ class JsonSelfbotRepository(SelfbotRepository):
     """Persists selfbots to JSON files."""
 
     def __init__(self, storage_dir: str = "/tmp/selfbots"):
-        self.storage_dir = Path(storage_dir)
-        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        self.storage_dir = private_dir(storage_dir)
         self._index_file = self.storage_dir / "index.json"
         self._load_index()
 
@@ -36,7 +36,7 @@ class JsonSelfbotRepository(SelfbotRepository):
 
     def _save_index(self):
         """Save the name->id index."""
-        self._index_file.write_text(json.dumps(self._index, indent=2))
+        write_private(self._index_file, json.dumps(self._index, indent=2))
 
     def _selfbot_path(self, selfbot_id: str) -> Path:
         return self.storage_dir / f"{selfbot_id}.json"
@@ -68,7 +68,7 @@ class JsonSelfbotRepository(SelfbotRepository):
 
     def save(self, selfbot: Selfbot) -> None:
         path = self._selfbot_path(selfbot.id)
-        path.write_text(json.dumps(self._to_dict(selfbot), indent=2))
+        write_private(path, json.dumps(self._to_dict(selfbot), indent=2))
         self._index[selfbot.name] = selfbot.id
         self._save_index()
 
@@ -113,8 +113,8 @@ class JsonExecutionRepository(ExecutionRepository):
     """Persists execution history to JSON."""
 
     def __init__(self, storage_dir: str = "/tmp/selfbots/executions"):
-        self.storage_dir = Path(storage_dir)
-        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        private_dir(Path(storage_dir).parent)
+        self.storage_dir = private_dir(storage_dir)
 
     def _execution_path(self, execution_id: str) -> Path:
         return self.storage_dir / f"{execution_id}.json"
@@ -149,7 +149,7 @@ class JsonExecutionRepository(ExecutionRepository):
 
     def save(self, execution: Execution) -> None:
         path = self._execution_path(execution.id)
-        path.write_text(json.dumps(self._to_dict(execution), indent=2))
+        write_private(path, json.dumps(self._to_dict(execution), indent=2))
 
     def get_recent(self, selfbot_id: str, limit: int = 10) -> List[Execution]:
         executions = []

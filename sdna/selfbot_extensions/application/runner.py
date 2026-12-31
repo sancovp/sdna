@@ -11,6 +11,7 @@ import subprocess
 from datetime import datetime
 from typing import Optional
 
+from ...private_files import new_private_file
 from ..domain.models import (
     Selfbot, Execution, ExecutionStatus,
     ScreenProvider, ExecutionRepository
@@ -77,6 +78,7 @@ class SelfbotRunner:
             try:
                 screenshot_path = f"/tmp/selfbot_{selfbot.id}_{execution.id}.png"
                 img = screen.screenshot()
+                new_private_file(screenshot_path)
                 img.save(screenshot_path)
                 execution.screenshot_path = screenshot_path
             except Exception as e:

@@ -33,6 +33,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from .private_files import private_dir, write_private
+
 logger = logging.getLogger(__name__)
 
 
@@ -304,7 +306,7 @@ class CronScheduler:
         self._thread: Optional[threading.Thread] = None
         self._storage_dir = Path(storage_dir) if storage_dir else None
         if self._storage_dir:
-            self._storage_dir.mkdir(parents=True, exist_ok=True)
+            private_dir(self._storage_dir)
 
     def add(self, job: CronJob) -> None:
         """Register a cron job."""
@@ -358,7 +360,7 @@ class CronScheduler:
         """Persist job definition."""
         if self._storage_dir:
             path = self._storage_dir / f"{job.name}.json"
-            path.write_text(json.dumps(job.to_dict(), indent=2))
+            write_private(path, json.dumps(job.to_dict(), indent=2))
 
     def tick(self, executor: Optional[Callable] = None) -> List[Dict[str, Any]]:
         """Check all jobs, fire due ones. Returns results.

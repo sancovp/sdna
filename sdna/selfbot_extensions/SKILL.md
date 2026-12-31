@@ -71,7 +71,7 @@ computer.sh wait [SECS]           # Wait (default 1s)
 
 ```bash
 # Screenshot (use import, not scrot!)
-source ~/.display_env && import -window root /tmp/screen.png
+computer.sh screenshot
 
 # Mouse/keyboard
 source ~/.display_env && xdotool mousemove 500 300 click 1

@@ -445,6 +445,7 @@ def slinky_compress_and_restart(
     import shutil
     from datetime import datetime
     from pathlib import Path
+    from .private_files import private_dir
     from .slinky_v2 import slinky_compress
 
     # Auto-detect session
@@ -479,7 +480,7 @@ def slinky_compress_and_restart(
 
     # Step 2: Archive transcript before compression
     archive_dir = Path(os.environ.get("HEAVEN_DATA_DIR", "/tmp/heaven_data")) / "claude_code" / "sessions" / datetime.now().strftime("%Y%m%dT%H%M%S")
-    archive_dir.mkdir(parents=True, exist_ok=True)
+    private_dir(archive_dir)
     archive_path = archive_dir / Path(transcript_path).name
     shutil.copy2(transcript_path, archive_path)
 

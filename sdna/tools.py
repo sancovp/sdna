@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List
 from enum import Enum
 
+from .private_files import private_dir, write_private
+
 
 # Cache directory for block reports
 BLOCK_REPORTS_DIR = Path.home() / ".hermes" / "block_reports"
@@ -66,7 +68,7 @@ class BlockedReport:
 
     def save(self, config_name: str = "unknown") -> str:
         """Save report to cache file, return path."""
-        BLOCK_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        private_dir(BLOCK_REPORTS_DIR)
 
         # Filename: timestamp_configname.json
         safe_name = re.sub(r'[^a-zA-Z0-9_-]', '_', config_name)
@@ -74,8 +76,7 @@ class BlockedReport:
         filename = f"{ts}_{safe_name}.json"
         filepath = BLOCK_REPORTS_DIR / filename
 
-        with open(filepath, 'w') as f:
-            json.dump(self.to_dict(), f, indent=2)
+        write_private(filepath, json.dumps(self.to_dict(), indent=2))
 
         self.cached_path = str(filepath)
         return self.cached_path

@@ -6,15 +6,19 @@ that works across both Claude Agent SDK and tmux/Claude Code.
 """
 
 import os
+import hashlib
 import json
 import re
 import shlex
 import subprocess
+import tempfile
 from pathlib import Path
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional, List, Dict, Any, Literal
 from enum import Enum
+
+from .private_files import private_dir, write_private
 
 
 # =============================================================================
@@ -500,8 +504,6 @@ NextTarget = Optional[TransitionAction | str]
 # TMUX MESSAGE PARSING
 # =============================================================================
 
-import hashlib
-
 # Weave cache: hash(raw_output) -> List[ParsedMessage]
 _WEAVE_CACHE: Dict[str, List[ParsedMessage]] = {}
 
@@ -722,7 +724,7 @@ class ContextEngineeringLib:
         self._sdk = SDKTransport()
         
         # Ensure state directory exists
-        self.STATE_DIR.mkdir(parents=True, exist_ok=True)
+        private_dir(self.STATE_DIR)
     
     @property
     def transport_type(self) -> TransportType:
@@ -889,16 +891,15 @@ class ContextEngineeringLib:
 
         Returns the file path that can be referenced in prompts.
         """
-        injected_dir = self.STATE_DIR / "injected"
-        injected_dir.mkdir(parents=True, exist_ok=True)
+        injected_dir = private_dir(self.STATE_DIR / "injected")
 
         # Generate filename
-        name = inject_as or f"context_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        name = self._one_files_name(inject_as or f"context_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
         file_path = injected_dir / f"{name}.md"
 
         # Write formatted context
         content = self._format_context(context)
-        file_path.write_text(content)
+        write_private(file_path, content)
 
         # Store reference in session state
         state = self.get_session_state(session)
@@ -931,10 +932,10 @@ class ContextEngineeringLib:
 
         Claude Code automatically injects rules based on file operations. A person's own rules reach every
         session they have, so nothing is written there, and a name that leads to another folder is refused.
+        A rule that stands under the name already is left as it is, and the injection refused: only one this
+        session injected itself, and nobody has changed since, is written anew.
         """
-        name = inject_as or f"injected_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-        if Path(name).name != name:
-            raise ValueError(f"A rule's name is the name of one file: {name!r}")
+        name = self._one_files_name(inject_as or f"injected_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
         rules_dir = self._project_rules_dir(session)
         rules_dir.mkdir(parents=True, exist_ok=True)
         rule_file = rules_dir / f"{name}.md"
@@ -956,19 +957,35 @@ class ContextEngineeringLib:
         lines.append("")
         lines.append(self._format_context(context))
 
-        rule_file.write_text("\n".join(lines))
-
         # Track in session state
         state = self.get_session_state(session)
         injected_rules = state.get("injected_rules", {})
+        rule = "\n".join(lines).encode("utf-8")
+        ours = injected_rules.get(name, {})
+        if (ours.get("path") == str(rule_file) and rule_file.is_file() and not rule_file.is_symlink()
+                and hashlib.sha256(rule_file.read_bytes()).hexdigest() == ours.get("sha256")):
+            rule_file.write_bytes(rule)
+        else:
+            try:
+                with open(rule_file, "xb") as file:
+                    file.write(rule)
+            except FileExistsError:
+                raise FileExistsError(f"The project has a rule of its own called {name!r}, and it stays: {rule_file}") from None
         injected_rules[name] = {
             "path": str(rule_file),
+            "sha256": hashlib.sha256(rule).hexdigest(),
             "timestamp": datetime.now().isoformat()
         }
         state["injected_rules"] = injected_rules
         self.save_session_state(session, state)
 
         return True
+
+    def _one_files_name(self, name: str) -> str:
+        """The name, when it is that of one file and leads to no other folder."""
+        if Path(name).name != name:
+            raise ValueError(f"An injection's name is the name of one file: {name!r}")
+        return name
 
     def _project_rules_dir(self, session: Session) -> Path:
         """The .claude/rules of the folder the session works in; an error where that is the person's own."""
@@ -984,27 +1001,37 @@ class ContextEngineeringLib:
             raise ValueError(f"Session {session.id} works in {project}, whose rules are the person's own")
         return rules_dir
 
-    def _export_line(self, exports: Dict[str, Any]) -> str:
-        """The exports as shell text: each name a variable's, each value one quoted word."""
+    def _exports(self, exports: Dict[str, Any]) -> str:
+        """The exports as shell text, a line each: each name a variable's, each value one quoted word."""
         for name in exports:
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(name), re.ASCII):
                 raise ValueError(f"Not the name of an environment variable: {name!r}")
-        return " && ".join(f"export {name}={shlex.quote(str(value))}" for name, value in exports.items())
+        return "".join(f"export {name}={shlex.quote(str(value))}\n" for name, value in exports.items())
+
+    def _read_exports(self, exports: Dict[str, Any]) -> str:
+        """The shell text that reads the exports from a file only its person may read, and takes the file away.
+
+        What is typed into a session stays in its conversation, so the line names the file and holds no value.
+        """
+        handle, path = tempfile.mkstemp(prefix="env_", dir=private_dir(self.STATE_DIR / "env"))
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            file.write(self._exports(exports))
+        return f". {shlex.quote(path)} && rm -f {shlex.quote(path)}"
 
     def _inject_env(self, session: Session, context: Dict[str, Any]) -> bool:
         """
         ENV method: Set environment variables.
 
         For SDK: Sets os.environ directly.
-        For tmux: Stores commands to prepend 'export VAR=val &&' to next send.
+        For tmux: Keeps them for the next send, whose line reads them from a file and holds no value.
         """
         if session.transport == TransportType.SDK:
             # Direct env var setting for SDK
             for key, value in context.items():
                 os.environ[key] = str(value)
         else:
-            # For tmux, store export commands for next send
-            self._export_line(context)
+            # For tmux, keep them for the next send; what is no variable is refused now
+            self._exports(context)
             state = self.get_session_state(session)
             env_exports = state.get("pending_env_exports", {})
             env_exports.update(context)
@@ -1091,16 +1118,12 @@ class ContextEngineeringLib:
         if use_file:
             # Write content to file
             import time
-            Path(weave_dir).mkdir(parents=True, exist_ok=True)
+            private_dir(weave_dir)
             timestamp = int(time.time())
             source_name = source.tmux_session if source.transport == TransportType.TMUX else source.id
             file_path = f"{weave_dir}/weave_{source_name}_{timestamp}.md"
             
-            with open(file_path, 'w') as f:
-                f.write(f"# Woven Context from {source.id}\n\n")
-                f.write(f"Messages {start} to {end}\n\n")
-                f.write("---\n\n")
-                f.write(content)
+            write_private(file_path, f"# Woven Context from {source.id}\n\nMessages {start} to {end}\n\n---\n\n{content}")
 
         result = WeaveResult(
             source_session=source.id,
@@ -1250,7 +1273,7 @@ class ContextEngineeringLib:
             # Handle pending env exports for tmux
             env_exports = self.get_pending_env_exports(session)
             if env_exports:
-                final_prompt = f"{self._export_line(env_exports)} && {final_prompt}"
+                final_prompt = f"{self._read_exports(env_exports)} && {final_prompt}"
 
             self._tmux.send_keys(session.tmux_session, final_prompt)
             return {"sent": True, "transport": "tmux", "prompt_length": len(final_prompt)}
@@ -1299,10 +1322,9 @@ class ContextEngineeringLib:
     
     def save_session_state(self, session: Session, state: Dict[str, Any]):
         """Save state for a session."""
-        state_dir = self.STATE_DIR / "state"
-        state_dir.mkdir(parents=True, exist_ok=True)
+        state_dir = private_dir(self.STATE_DIR / "state")
         state_file = state_dir / f"{session.id.replace(':', '_')}.json"
-        state_file.write_text(json.dumps(state, indent=2))
+        write_private(state_file, json.dumps(state, indent=2))
 
 
 # =============================================================================

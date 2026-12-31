@@ -13,6 +13,7 @@ import logging
 from pathlib import Path
 from typing import Optional, List
 
+from ...private_files import private_dir, write_private
 from ..domain.procedure import Procedure, ProcedureStatus, ProcedureRepository
 
 logger = logging.getLogger(__name__)
@@ -24,8 +25,7 @@ class JsonProcedureRepository(ProcedureRepository):
     """Persists procedures to JSON files."""
 
     def __init__(self, storage_dir: str = DEFAULT_PROCEDURE_DIR):
-        self.storage_dir = Path(storage_dir)
-        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        self.storage_dir = private_dir(storage_dir)
         self._index_file = self.storage_dir / "index.json"
         self._load_index()
 
@@ -37,14 +37,14 @@ class JsonProcedureRepository(ProcedureRepository):
             self._index = {}
 
     def _save_index(self):
-        self._index_file.write_text(json.dumps(self._index, indent=2))
+        write_private(self._index_file, json.dumps(self._index, indent=2))
 
     def _procedure_path(self, procedure_id: str) -> Path:
         return self.storage_dir / f"{procedure_id}.json"
 
     def save(self, procedure: Procedure) -> None:
         path = self._procedure_path(procedure.id)
-        path.write_text(json.dumps(procedure.to_dict(), indent=2))
+        write_private(path, json.dumps(procedure.to_dict(), indent=2))
         self._index[procedure.qualified_name] = procedure.id
         self._save_index()
 

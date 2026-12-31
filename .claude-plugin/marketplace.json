@@ -13,12 +13,12 @@
       "name": "sdna",
       "source": "./",
       "description": "SDNA Plugin - Gnostic agent workflow DSL with skills for chain development",
-      "version": "0.3.12",
+      "version": "0.3.13",
       "author": {
         "name": "Isaac Wostrel-Rubin",
         "email": "isaac@sanctuary.systems"
       },
-      "license": "GPBL-1.0",
+      "license": "MIT",
       "keywords": [
         "ai-agent",
         "sdna",

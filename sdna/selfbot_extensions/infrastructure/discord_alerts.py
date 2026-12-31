@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Optional, Callable
 from datetime import datetime
 
+from ...private_files import private_dir, write_private
+
 logger = logging.getLogger(__name__)
 
 # Config - reads from Claude global config
@@ -111,8 +113,8 @@ Reply ❌ to ignore"""
             "sent_at": datetime.now().isoformat(),
             "resolved": False
         }
-        ALERT_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        ALERT_STATE_FILE.write_text(json.dumps(state, indent=2))
+        private_dir(ALERT_STATE_FILE.parent)
+        write_private(ALERT_STATE_FILE, json.dumps(state, indent=2))
 
         logger.info(f"Alert sent: {title}")
         return result.get("id")
@@ -175,14 +177,14 @@ def check_for_reply(timeout: int = 300, poll_interval: int = 10) -> Optional[str
                         logger.info("User chose to ignore alert")
                         state["resolved"] = True
                         state["reply"] = "❌"
-                        ALERT_STATE_FILE.write_text(json.dumps(state, indent=2))
+                        write_private(ALERT_STATE_FILE, json.dumps(state, indent=2))
                         client.stop()
                         return None
                     else:
                         logger.info(f"User replied: {msg_content}")
                         state["resolved"] = True
                         state["reply"] = msg_content
-                        ALERT_STATE_FILE.write_text(json.dumps(state, indent=2))
+                        write_private(ALERT_STATE_FILE, json.dumps(state, indent=2))
                         client.stop()
                         return msg_content
 

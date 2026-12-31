@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from typing import Optional, Any, Callable
 from string import Template
 
+from ...private_files import private_dir, write_private
+
 logger = logging.getLogger(__name__)
 
 
@@ -260,7 +262,7 @@ class AutomationRegistry:
     def __init__(self, automations_dir: Optional[Path] = None):
         self.automations: dict[str, Automation] = {}
         self._dir = automations_dir or Path(os.environ.get("HEAVEN_DATA_DIR", "/tmp/heaven_data")) / "automations"
-        self._dir.mkdir(parents=True, exist_ok=True)
+        private_dir(self._dir)
 
     def load_all(self):
         """Load all automation JSONs from directory."""
@@ -283,7 +285,7 @@ class AutomationRegistry:
     def save_schema(self, schema: AutomationSchema) -> Path:
         """Save a schema to JSON file."""
         path = self._dir / f"{schema.name}.json"
-        path.write_text(json.dumps(schema.to_dict(), indent=2))
+        write_private(path, json.dumps(schema.to_dict(), indent=2))
         return path
 
     def list_all(self) -> list[str]:

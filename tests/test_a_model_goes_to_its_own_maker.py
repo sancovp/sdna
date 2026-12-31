@@ -1,6 +1,8 @@
 """With no address named, a MiniMax model goes to MiniMax and any other to its own maker."""
 import pytest
 
+pytest.importorskip("heaven_base", reason="needs HEAVEN (heaven-framework), which is not installed")
+
 from sdna.config import HeavenAgentArgs, HeavenInputs, HermesConfig
 from sdna.heaven_runner import MINIMAX_BASE_URL, _build_heaven_agent_config
 

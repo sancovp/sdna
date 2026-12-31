@@ -14,7 +14,14 @@ shift
 case "$CMD" in
     screenshot|ss|s)
         PATH_OUT="${1:-/tmp/screen.png}"
-        import -window root "$PATH_OUT" && echo "Screenshot saved: $PATH_OUT"
+        # Taken in a folder of its own and moved into place, so that nobody else on the machine can read it
+        umask 077
+        SHOT_DIR="$(mktemp -d)" || exit 1
+        SHOT="$SHOT_DIR/$(basename -- "$PATH_OUT")"
+        import -window root "$SHOT" && mv -f -- "$SHOT" "$PATH_OUT" && echo "Screenshot saved: $PATH_OUT"
+        TAKEN=$?
+        rm -rf -- "$SHOT_DIR"
+        exit $TAKEN
         ;;
 
     click|c)

@@ -19,6 +19,11 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple, Callable
 from datetime import datetime
 
+try:
+    from .private_files import write_private
+except ImportError:  # run as a file
+    from private_files import write_private
+
 
 @dataclass
 class ContentLocation:
@@ -266,8 +271,7 @@ Summary: {summary}
             "source": "slinky_context_store",
         }
 
-        with open(queue_file, "w") as f:
-            json.dump(queue_data, f, indent=2)
+        write_private(queue_file, json.dumps(queue_data, indent=2))
 
 
 class SlinkyCompressor:
@@ -367,8 +371,7 @@ class SlinkyCompressor:
         if output_path is None:
             output_path = self.session_path.with_suffix('.slinky.jsonl')
             
-        with open(output_path, 'w', encoding='utf-8') as f:
-            f.writelines(modified_lines)
+        write_private(Path(output_path).resolve(), "".join(modified_lines))
         
         return CompressionResult(
             original_chars=original_chars,

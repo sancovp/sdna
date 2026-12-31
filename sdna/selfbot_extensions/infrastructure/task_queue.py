@@ -14,6 +14,8 @@ from datetime import datetime
 from typing import Optional, Literal
 from enum import Enum
 
+from ...private_files import private_dir, write_private
+
 logger = logging.getLogger(__name__)
 
 QUEUE_DIR = Path("/tmp/agent_queue")
@@ -89,9 +91,8 @@ class TaskQueue:
     """Persistent task queue with JSON storage."""
 
     def __init__(self, storage_dir: Path = QUEUE_DIR):
-        self.storage_dir = storage_dir
-        self.storage_dir.mkdir(parents=True, exist_ok=True)
-        (self.storage_dir / "history").mkdir(exist_ok=True)
+        self.storage_dir = private_dir(storage_dir)
+        private_dir(self.storage_dir / "history")
 
         self.queue_file = self.storage_dir / "queue.json"
         self.conversations_file = self.storage_dir / "conversations.json"
@@ -114,11 +115,11 @@ class TaskQueue:
 
     def _save(self):
         """Persist queue and conversations to disk."""
-        self.queue_file.write_text(json.dumps(
+        write_private(self.queue_file, json.dumps(
             [t.to_dict() for t in self.tasks],
             indent=2
         ))
-        self.conversations_file.write_text(json.dumps(
+        write_private(self.conversations_file, json.dumps(
             {k: asdict(v) for k, v in self.conversations.items()},
             indent=2
         ))
@@ -206,7 +207,7 @@ class TaskQueue:
 
                 # Archive to history
                 history_file = self.storage_dir / "history" / f"{task_id}.json"
-                history_file.write_text(json.dumps(task.to_dict(), indent=2))
+                write_private(history_file, json.dumps(task.to_dict(), indent=2))
 
                 # Remove from active queue
                 self.tasks.remove(task)
